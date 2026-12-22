@@ -1,0 +1,20 @@
+name: hold_still
+description: A Flutter test that fails when something on screen jumps. Checks one tap, or every tap in the tests you already have.
+version: 0.1.0
+publish_to: none
+homepage: https://rpglms.com/engineering/
+repository: https://github.com/spaghettigus/hold_still
+topics: [testing, ui, layout]
+
+environment:
+  sdk: ^3.14.0
+  flutter: ">=3.50.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_test:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_lints: ^6.0.0

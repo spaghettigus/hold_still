@@ -1,0 +1,25 @@
+name: example
+description: One card built three ways, and what hold_still makes of each.
+publish_to: none
+version: 0.1.0
+
+environment:
+  sdk: ^3.8.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # The demo runs hold_still in a live app, so it needs this outside its tests.
+  flutter_test:
+    sdk: flutter
+  hold_still:
+    path: ../
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+
+flutter:
+  fonts:
+    - family: Averia Serif Libre
+      fonts:
+        - asset: fonts/AveriaSerifLibre-Regular.ttf
