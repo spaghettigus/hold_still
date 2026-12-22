@@ -176,6 +176,8 @@ Future<void> main() async {
         final run = await Process.run(flutter, [
           'test',
           '--no-pub',
+          // On GitHub it would print its results another way.
+          '--reporter=compact',
         ], workingDirectory: copy.path);
         final out = '${run.stdout}';
         final failed = RegExp(r' -(\d+): Some tests failed').firstMatch(out);
