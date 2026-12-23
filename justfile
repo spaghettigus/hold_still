@@ -1,7 +1,7 @@
 # Everything CI runs.
 default: verify
 
-verify: check example broken
+verify: check example new-app broken
 
 # Format, lints and tests.
 check:
@@ -13,6 +13,10 @@ check:
 example:
     cd example && flutter test
     cd example && flutter build web
+
+# Follows the README in a brand new app.
+new-app:
+    dart run tool/new_app.dart
 
 # Takes the rules out one at a time. Fails unless the tests catch every one.
 broken:
