@@ -16,8 +16,7 @@ class KnownJumps {
     final listed = _read(file.readAsStringSync());
     return [
       for (final jump in jumps)
-        if (jump.edges.shift.distance > (listed[_key(test, jump)] ?? 0) + 1)
-          jump,
+        if (jump.edges.far > (listed[_key(test, jump)] ?? 0) + 1) jump,
     ];
   }
 
@@ -35,7 +34,7 @@ class KnownJumps {
       final listed = _read(utf8.decode(open.readSync(open.lengthSync())));
       for (final jump in jumps) {
         final key = _key(test, jump);
-        final px = jump.edges.shift.distance.round();
+        final px = jump.edges.far.round();
         listed[key] = math.max(px, listed[key] ?? 0);
       }
       final keys = listed.keys.toList()..sort();
@@ -57,7 +56,8 @@ class KnownJumps {
 
   static Map<String, int> _read(String text) => {
     for (final line in const LineSplitter().convert(text))
-      if (line.split(' px\t') case [final px, final key])
-        key: int.tryParse(px) ?? 0,
+      if (line.indexOf(' px\t') case final end when end > 0)
+        line.substring(end + 4):
+            num.tryParse(line.substring(0, end))?.round() ?? 0,
   };
 }

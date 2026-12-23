@@ -22,27 +22,15 @@ const _breaks = [
     'if (false) {',
   ),
   (
-    'Coming back counts',
+    'Fewer than four frames is too',
     _recorder,
-    'if (netDelta <= thresholdDp) {',
-    'if (false) {',
+    'pathFrames < shortPhaseFrames &&',
+    'false &&',
   ),
   (
-    'A swap has to land in the same place',
+    'Growing is not moving',
     _recorder,
-    'if (delta > thresholdDp) {',
-    'if (false) {',
-  ),
-  (
-    'Gone for a frame counts',
-    _recorder,
-    'if (hiddenStartIdx != null) {',
-    'if (false) {',
-  ),
-  (
-    'What nobody can see is not judged',
-    _recorder,
-    'opacity >= minVisibleOpacity &&',
+    'finding.edges.far <= thresholdDp ||',
     '',
   ),
   (
@@ -51,12 +39,8 @@ const _breaks = [
     'if (m[1].abs() > 0.001 || m[4].abs() > 0.001) {',
     'if (false) {',
   ),
-  (
-    'A shake is not a jump',
-    _recorder,
-    'found.removeWhere((f) => f.kind == LayoutFindingKind.jump);',
-    '',
-  ),
+  ('A shake is not a jump', _recorder, 'jump = cliff;', ''),
+  ('Jumping away and back is', _recorder, 'jump = cliff;', 'jump = null;'),
   (
     'Sliding off screen is not a jump',
     _recorder,
@@ -64,10 +48,77 @@ const _breaks = [
     '0;',
   ),
   (
-    'Growing is not moving',
+    'Nor is sliding in',
     _recorder,
-    'finding.edges.shift.distance <= thresholdDp',
-    'false',
+    'unseenPathFramesBefore(phaseStartIndex, phaseLongestStep) +',
+    '0 +',
+  ),
+  (
+    'Coming back counts',
+    _recorder,
+    'if (netDelta <= thresholdDp) {',
+    'if (false) {',
+  ),
+  (
+    'Stopping, then moving again counts',
+    _recorder,
+    'hasRestedAfterFirstPhase = true;',
+    '',
+  ),
+  (
+    'Moving late counts if you ask',
+    _recorder,
+    'if (lateAfter != null &&',
+    'if (false && lateAfter != null &&',
+  ),
+  (
+    'Gone for a frame counts',
+    _recorder,
+    'if (hiddenStartIdx != null) {',
+    'if (hiddenStartIdx != null && false) {',
+  ),
+  (
+    'A swap has to land in the same place',
+    _recorder,
+    'if (delta > thresholdDp) {',
+    'if (false) {',
+  ),
+  (
+    'Unless one fades into the other',
+    _recorder,
+    'if (overlapped || leavingFaded || incomingFaded) continue;',
+    'if (overlapped) continue;',
+  ),
+  (
+    'Two things with one name are not a swap',
+    _recorder,
+    """if (counts[base] != 1 || !base.endsWith('"')) return const [];""",
+    '',
+  ),
+  ('An error fails the test', _recorder, 'if (e != null) {', 'if (false) {'),
+  (
+    'It says what it never found',
+    _recorder,
+    'if (!_found.contains(name)) name,',
+    'if (false) name,',
+  ),
+  (
+    'What nobody can see is not judged',
+    _recorder,
+    'opacity >= minVisibleOpacity &&',
+    '',
+  ),
+  (
+    'Nor what is offstage',
+    _recorder,
+    'if (node is RenderOffstage && node.offstage) {',
+    'if (false) {',
+  ),
+  (
+    'Nor what is cut off',
+    _recorder,
+    ': parent.describeApproximatePaintClip(child);',
+    ': null;',
   ),
   (
     'A dragged list may carry its rows',
@@ -76,9 +127,9 @@ const _breaks = [
     '',
   ),
   (
-    'Two things with one name are not a swap',
+    'What is ignored stays out',
     _recorder,
-    "if (counts[base] != 1 || !base.endsWith('\"')) return const [];",
+    'if (skipped.contains(e)) return;',
     '',
   ),
   (
@@ -88,15 +139,21 @@ const _breaks = [
     'f,',
   ),
   (
-    'Words are named before icons',
+    'A text field is not a button',
     _recorder,
-    "whole.where((f) => f.element.contains('\"'))",
-    'whole',
+    'EditableText() || TextSelectionGestureDetector() =>',
+    'EditableText() =>',
   ),
   (
-    'What is ignored stays out',
+    'Words are named before icons',
     _recorder,
-    'if (skipped.contains(e)) return;',
+    """f.element.contains('"') &&""",
+    'false &&',
+  ),
+  (
+    'Unless the icon went much further',
+    _recorder,
+    '&& f.edges.far * 2 >= first.edges.far',
     '',
   ),
   (
@@ -106,10 +163,34 @@ const _breaks = [
     'final step = left;',
   ),
   (
+    'But not before an animation starts',
+    _everyTest,
+    '(_isNew ? _wasBusy : _isAnimating)',
+    'true',
+  ),
+  (
     'Frames are looked at evenly',
     _everyTest,
-    'if (!_unseen) _recorder',
-    '_recorder',
+    'if (between && _sinceLook > Duration.zero && _sinceLook < _step) return;',
+    '',
+  ),
+  (
+    'Half a glide is not a jump',
+    _everyTest,
+    'cutShort: _isAnimating',
+    'cutShort: false',
+  ),
+  (
+    'A close check is left alone',
+    _everyTest,
+    'if (LayoutRecorder.isWatchingClosely) _recorder = null;',
+    '',
+  ),
+  (
+    'A drag is left alone',
+    _everyTest,
+    '_recorder = null; // A drag is meant to move things.',
+    '',
   ),
   (
     'A new page ends the look',
@@ -118,22 +199,35 @@ const _breaks = [
     '',
   ),
   (
-    'Only widget tests lose the web',
+    'So do two seconds',
     _everyTest,
-    'HttpOverrides.global = _webBefore;',
+    'if (_elapsed > _longest) return _finish();',
+    '',
+  ),
+  ('Small moves are let go', _recorder, 'finding.edges.far < atLeast', 'false'),
+  (
+    'A skipped test is skipped in every variant',
+    _everyTest,
+    r"|| test.startsWith('$name (variant: ')",
     '',
   ),
   (
-    'Small moves are let go',
+    'Only widget tests lose the web',
     _everyTest,
-    'f.edges.shift.distance >= atLeast',
-    'true',
+    'HttpOverrides.global = _web;',
+    '',
+  ),
+  (
+    'Unless they turned it on',
+    _everyTest,
+    'if (identical(HttpOverrides.current, _web)) {',
+    'if (true) {',
   ),
   (
     'A listed jump may not grow',
     _known,
     '(listed[_key(test, jump)] ?? 0) + 1)',
-    '(listed[_key(test, jump)] ?? 0) + 9999)',
+    '(listed[_key(test, jump)] ?? 0) + 3)',
   ),
   (
     'The list keeps what it had',
@@ -181,7 +275,9 @@ Future<void> main() async {
         ], workingDirectory: copy.path);
         final out = '${run.stdout}';
         final failed = RegExp(r' -(\d+): Some tests failed').firstMatch(out);
-        results[i] = failed != null
+        results[i] = out.contains('Compilation failed')
+            ? 'it does not compile'
+            : failed != null
             ? null
             : out.contains('All tests passed')
             ? 'no test noticed'
@@ -195,7 +291,8 @@ Future<void> main() async {
     }
   }
 
-  await Future.wait([for (var w = 0; w < 3; w++) worker()]);
+  final workers = (Platform.numberOfProcessors ~/ 2).clamp(2, 6);
+  await Future.wait([for (var w = 0; w < workers; w++) worker()]);
   final missed = [
     for (final (i, r) in results.indexed)
       if (r != null) '${_breaks[i].$1}: $r',
