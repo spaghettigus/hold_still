@@ -53,8 +53,11 @@ by its own description, without its group's:
 holdStillInEveryTest(testMain, skip: {'the test that minds'});
 ```
 
-I tried it on 2,980 widget tests in [RPGLMS](https://rpglms.com), my learning platform. It found 221 jumps in
-177 of them, and I didn't have to skip any.
+I ran it on 16,099 widget tests in [RPGLMS](https://rpglms.com), my learning platform. It found 1,419 jumps. About
+100 of them are ones a student would see. More than half are a page changing because somebody asked it to, so read the
+list before you fix anything on it.
+
+Seven of those tests pass without it and fail with it. That's what `skip` is for.
 
 A test file that installs a test binding of its own can't run with this. If you have some, put the config in the folder
 that holds your widget tests instead of in `test/`.
@@ -88,6 +91,7 @@ When it checks your existing tests, it only looks for jumps, and only of 4 pixel
 - It only sees what your test draws. If a photo loads late in the real app, load it late in the test.
 - It stops looking when the screen is still, or two seconds after the tap.
 - It doesn't watch pictures, unless you can tap them.
+- It can't tell when words are there but invisible. A line that types itself in can be reported before anyone can read it.
 - It doesn't judge anything in a list that scrolled. In the tests you already have, it leaves drags alone too.
 - A bounce or a spring can look like a jump. Leave it out with `ignore`.
 - Everything that jumps in the same frame counts as one jump, so a new one can hide behind one you've listed.
