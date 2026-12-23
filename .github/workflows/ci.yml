@@ -4,8 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Weekly, so a new Flutter that breaks this is seen within days even when
-  # nobody is pushing.
+  # Weekly, so a new Flutter that breaks this is seen within days. GitHub pauses
+  # it after 60 days with no activity. `gh workflow enable ci.yml` restarts it.
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:
@@ -22,15 +22,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        channel: [stable, beta]
+        # The oldest Flutter the README promises, and the newest stable one.
+        flutter: ["3.50.0", any]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
-          channel: ${{ matrix.channel }}
+          channel: stable
+          flutter-version: ${{ matrix.flutter }}
       - run: flutter pub get
-      - if: matrix.channel == 'stable'
+      - if: matrix.flutter == 'any'
         run: dart format --output none --set-exit-if-changed .
       - run: flutter analyze
       - run: flutter test
@@ -42,8 +45,9 @@ jobs:
       - run: dart run tool/new_app.dart
 
   # Takes the rules out one at a time. Fails unless the tests catch every one.
-  broken:
+  break-it:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
@@ -51,3 +55,14 @@ jobs:
           channel: stable
       - run: flutter pub get
       - run: dart run tool/break_it.dart
+
+  # The one check a branch rule needs to require.
+  ci:
+    if: always()
+    needs: [test, break-it]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+      - run: echo "all jobs passed"

@@ -1,7 +1,7 @@
 # Everything CI runs.
 default: verify
 
-verify: check example new-app broken
+verify: check example new-app break-it
 
 # Format, lints and tests.
 check:
@@ -19,5 +19,5 @@ new-app:
     dart run tool/new_app.dart
 
 # Takes the rules out one at a time. Fails unless the tests catch every one.
-broken:
+break-it:
     dart run tool/break_it.dart
