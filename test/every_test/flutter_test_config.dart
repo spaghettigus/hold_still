@@ -10,6 +10,6 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) =>
     holdStillInEveryTest(
       testMain,
       knownJumps: 'test/every_test/known_jumps.txt',
-      skip: {'skipped by name'},
+      skip: {'skipped by name', 'skipped in every look'},
       report: (test, jumps) => found[test] = jumps,
     );

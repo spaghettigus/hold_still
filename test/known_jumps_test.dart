@@ -44,6 +44,13 @@ void main() {
     expect(known.file.readAsStringSync(), '30 px\tx\ta\n20 px\ty\ta\n');
   });
 
+  test('a name that ends in px keeps its line', () {
+    known
+      ..add('a', [_jump('text "10 px', 10)])
+      ..add('b', [_jump('x', 20)]);
+    expect(known.newIn('a', [_jump('text "10 px', 10)]), isEmpty);
+  });
+
   test('a name with line breaks stays on one line', () {
     known.add('a\n b', [_jump('text "x\ny"', 10)]);
     expect(known.file.readAsLinesSync(), ['10 px\ttext "x y"\ta b']);

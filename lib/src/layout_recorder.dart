@@ -20,6 +20,7 @@ library;
 
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
@@ -27,7 +28,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// The six layout-stability defects [LayoutRecorder] detects.
 enum LayoutFindingKind {
-  /// Moved or resized > 1 dp in one frame without an animated path.
+  /// Moved or resized > 1 dp without an animated path: in one frame, or in too
+  /// few to follow.
   jump,
 
   /// Ended where it began (<= 1 dp) but strayed > 1 dp along the way.
@@ -36,7 +38,8 @@ enum LayoutFindingKind {
   /// Came to rest after moving, then moved again for the same action.
   secondMove,
 
-  /// First moved more than 120 ms after its appearance / the action.
+  /// First moved later than [LayoutRecorder.lateThresholdMs] allows. Only
+  /// looked for when that is set.
   late,
 
   /// Hard cut from one identity to another whose edges differ by > 1 dp.
@@ -75,7 +78,10 @@ class EdgeDeltas {
     math.max(right.abs(), bottom.abs()),
   );
 
-  /// How far the whole thing changed place. Zero when it only grew or shrank
+  /// How far the whole thing changed place, across or down, whichever is more.
+  double get far => math.max(shift.dx.abs(), shift.dy.abs());
+
+  /// Where the whole thing went. Zero when it only grew or shrank
   /// from an edge that stayed, or around its middle.
   Offset get shift => Offset(_both(left, right), _both(top, bottom));
 
@@ -188,22 +194,31 @@ class LayoutFinding {
 
   @override
   String toString() {
+    String px(double by) => '${by.toStringAsFixed(by < 10 ? 1 : 0)} px';
     final Offset(:dx, :dy) = edges.shift;
-    final (way, by) = dx == 0 && dy == 0
-        ? ('', distanceDp)
-        : dy.abs() >= dx.abs()
-        ? (dy > 0 ? ' down' : ' up', dy.abs())
-        : (dx > 0 ? ' right' : ' left', dx.abs());
-    final far = '${by.toStringAsFixed(by < 10 ? 1 : 0)} px';
-    final px = '$far$way';
+    final ways = [
+      if (dx.abs() * 3 >= dy.abs() && dx != 0)
+        (dx.abs(), '${px(dx.abs())} ${dx > 0 ? 'right' : 'left'}'),
+      if (dy.abs() * 3 >= dx.abs() && dy != 0)
+        (dy.abs(), '${px(dy.abs())} ${dy > 0 ? 'down' : 'up'}'),
+    ]..sort((a, b) => b.$1.compareTo(a.$1));
+    final by = ways.isEmpty
+        ? px(distanceDp)
+        : ways.map((w) => w.$2).join(' and ');
+    final frames = switch (durationMs ~/ 16) {
+      <= 1 => 'one frame',
+      2 => 'two frames',
+      _ => 'three frames',
+    };
     final what = switch (kind) {
-      LayoutFindingKind.jump when way.isEmpty =>
-        'changed size by $px in one frame',
-      LayoutFindingKind.jump => 'jumped $px in one frame',
-      LayoutFindingKind.wobble => 'moved $px and came back',
-      LayoutFindingKind.secondMove => 'stopped, then moved again ($px)',
-      LayoutFindingKind.late => 'sat still, then moved $px',
-      LayoutFindingKind.handOff => 'was swapped for a copy $far away',
+      LayoutFindingKind.jump when ways.isEmpty =>
+        'changed size by $by in $frames',
+      LayoutFindingKind.jump => 'jumped $by in $frames',
+      LayoutFindingKind.wobble => 'moved $by and came back',
+      LayoutFindingKind.secondMove => 'stopped, then moved again ($by)',
+      LayoutFindingKind.late => 'sat still, then moved $by',
+      LayoutFindingKind.handOff =>
+        'was swapped for a copy ${px(distanceDp)} away',
       LayoutFindingKind.flash => 'vanished for $durationMs ms',
     };
     return [
@@ -339,37 +354,49 @@ class LayoutRecorder {
     final quietMs = quietWindow.inMilliseconds;
 
     begin();
+    _watchedClosely++;
+    var settled = false;
+    try {
+      await action();
 
-    await action();
-
-    // Immediate post-action frame (t = 0) captures synchronous layout changes,
-    // immediate cuts, and starts animations triggered by the action.
-    await tester.pump();
-    _failOnException(tester, actionName);
-    frame(0);
-
-    var quietForMs = 0;
-    for (var elapsed = stepMs; elapsed <= maxMs; elapsed += stepMs) {
-      await tester.pump(frameStep);
+      // Immediate post-action frame (t = 0) captures synchronous layout changes,
+      // immediate cuts, and starts animations triggered by the action.
+      await tester.pump();
       _failOnException(tester, actionName);
-      final changed = frame(elapsed);
-      if (changed) {
-        quietForMs = 0;
-      } else {
-        quietForMs += stepMs;
-      }
+      frame(0);
 
-      // Still for the quiet window, listened long enough (past an
-      // entrance) and nothing is waiting to draw: only then is it over.
-      if (elapsed >= minMs &&
-          quietForMs >= quietMs &&
-          !SchedulerBinding.instance.hasScheduledFrame) {
-        break;
+      var quietForMs = 0;
+      for (var elapsed = stepMs; elapsed <= maxMs; elapsed += stepMs) {
+        await tester.pump(frameStep);
+        _failOnException(tester, actionName);
+        final changed = frame(elapsed);
+        if (changed) {
+          quietForMs = 0;
+        } else {
+          quietForMs += stepMs;
+        }
+
+        // Still for the quiet window, listened long enough (past an
+        // entrance) and nothing is waiting to draw: only then is it over.
+        if (elapsed >= minMs &&
+            quietForMs >= quietMs &&
+            !SchedulerBinding.instance.hasScheduledFrame) {
+          settled = true;
+          break;
+        }
       }
+    } finally {
+      _watchedClosely--;
     }
 
-    return end(actionName);
+    return end(actionName, cutShort: !settled);
   }
+
+  /// Whether a [record] is under way. What checks every tap leaves those to it.
+  static bool get isWatchingClosely => _watchedClosely > 0;
+  static int _watchedClosely = 0;
+
+  bool _cutShort = false;
 
   Map<String, List<_FrameSnapshot>> _samples = const {};
   final _scrolledFrom = <ScrollPosition, double>{};
@@ -393,20 +420,25 @@ class LayoutRecorder {
   /// anything changed since the last one.
   bool frame(int ms) => _captureFrame(_samples, ms);
 
-  /// Judges what was recorded since [begin].
-  List<LayoutFinding> end(String actionName) {
+  /// Judges what was recorded since [begin], and leaves out what changed place
+  /// by less than [atLeast].
+  ///
+  /// With [cutShort] something was still moving when the recording stopped. The
+  /// start of a glide looks like a jump, so what moved in the last frame is let
+  /// go.
+  List<LayoutFinding> end(
+    String actionName, {
+    double atLeast = 0,
+    bool cutShort = false,
+  }) {
+    _cutShort = cutShort;
     final actionFindings = <LayoutFinding>[];
     for (final entry in _samples.entries) {
       if (_scrolled.contains(entry.key)) continue;
-      final found = _analyze(actionName, entry.key, entry.value);
-      // A shake can look like a jump halfway. It is told once, as a shake.
-      if (_everything && found.any((f) => f.kind == LayoutFindingKind.wobble)) {
-        found.removeWhere((f) => f.kind == LayoutFindingKind.jump);
-      }
-      for (final finding in found) {
+      for (final finding in _analyze(actionName, entry.key, entry.value)) {
         if (_everything &&
             finding.kind != LayoutFindingKind.flash &&
-            finding.edges.shift.distance <= thresholdDp) {
+            (finding.edges.far <= thresholdDp || finding.edges.far < atLeast)) {
           continue;
         }
         actionFindings.add(
@@ -473,8 +505,10 @@ class LayoutRecorder {
       if (skipped.contains(e)) return;
       final kind = switch (e.widget) {
         RichText() => 'text',
-        EditableText() => 'text field',
-        GestureDetector(onTap: != null) => 'button',
+        EditableText() || TextSelectionGestureDetector() => 'text field',
+        RawGestureDetector(:final gestures)
+            when gestures.containsKey(TapGestureRecognizer) =>
+          'button',
         _ => null,
       };
       if (kind != null) {
@@ -552,9 +586,9 @@ class LayoutRecorder {
   }
 
   /// What went wrong in the same frame is one finding: the thing that moved
-  /// furthest, with a count of the rest. Something with words goes first,
-  /// because it can be found on the page. A button's own words are part of
-  /// the button.
+  /// furthest, with a count of the rest. Something with words goes first if it
+  /// moved at least half as far, because it can be found on the page. A
+  /// button's own words are part of the button.
   void _foldTogether(List<LayoutFinding> findings) {
     final groups = <String, List<LayoutFinding>>{};
     for (final f in findings) {
@@ -569,11 +603,17 @@ class LayoutRecorder {
         for (final f in group)
           if (!_isInside(elementOf(f), elements)) f,
       ];
-      final named = whole.where((f) => f.element.contains('"'));
-      final furthest = (named.isEmpty ? whole : named).reduce(
-        (a, b) => b.edges.shift.distance > a.edges.shift.distance ? b : a,
+      LayoutFinding furthest(Iterable<LayoutFinding> from) =>
+          from.reduce((a, b) => b.edges.far > a.edges.far ? b : a);
+      final first = furthest(whole);
+      final named = whole.where(
+        (f) => f.element.contains('"') && f.edges.far * 2 >= first.edges.far,
       );
-      findings.add(furthest._with(alsoMoved: whole.length - 1));
+      findings.add(
+        (named.isEmpty ? first : furthest(named))._with(
+          alsoMoved: whole.length - 1,
+        ),
+      );
     }
   }
 
@@ -690,7 +730,7 @@ class LayoutRecorder {
           }
         }
         if (!clippedRect.isEmpty) {
-          final clip = _clipBoundsOf(parent);
+          final clip = _clipBoundsOf(parent, node);
           if (clip != null) {
             clippedRect = clippedRect.intersect(clip);
             if (clippedRect.width <= 0.0 || clippedRect.height <= 0.0) {
@@ -731,42 +771,12 @@ class LayoutRecorder {
     );
   }
 
-  /// Returns the clip bounds in [parent]'s own coordinate space, or null if
-  /// [parent] does not clip.
-  static Rect? _clipBoundsOf(RenderObject parent) {
-    if (parent is RenderView) {
-      return Offset.zero & parent.size;
-    }
-    if (parent is RenderClipRect) {
-      if (parent.clipBehavior == Clip.none || !parent.hasSize) return null;
-      return parent.clipper?.getClip(parent.size) ??
-          (Offset.zero & parent.size);
-    }
-    if (parent is RenderClipRRect) {
-      if (parent.clipBehavior == Clip.none || !parent.hasSize) return null;
-      return parent.clipper?.getClip(parent.size).outerRect ??
-          (Offset.zero & parent.size);
-    }
-    if (parent is RenderClipPath) {
-      if (parent.clipBehavior == Clip.none || !parent.hasSize) return null;
-      final path = parent.clipper?.getClip(parent.size);
-      return path?.getBounds() ?? (Offset.zero & parent.size);
-    }
-    if (parent is RenderClipOval) {
-      if (parent.clipBehavior == Clip.none || !parent.hasSize) return null;
-      return parent.clipper?.getClip(parent.size) ??
-          (Offset.zero & parent.size);
-    }
-    if (parent is RenderStack) {
-      if (parent.clipBehavior == Clip.none || !parent.hasSize) return null;
-      return Offset.zero & parent.size;
-    }
-    if (parent is RenderViewportBase) {
-      if (parent.clipBehavior == Clip.none || !parent.hasSize) return null;
-      return Offset.zero & parent.size;
-    }
-    return null;
-  }
+  /// What [parent] shows of [child], in its own coordinates, or null if it cuts
+  /// nothing off.
+  static Rect? _clipBoundsOf(RenderObject parent, RenderObject child) =>
+      parent is RenderView
+      ? Offset.zero & parent.size
+      : parent.describeApproximatePaintClip(child);
 
   List<LayoutFinding> _analyze(
     String actionName,
@@ -950,27 +960,56 @@ class LayoutRecorder {
       }
     }
 
+    const moveEps = 0.25;
+    final last = track.length - 1;
+    // Still going in the last frame, so nobody knows yet where it was headed. If
+    // no time went by in that frame it was no animation, and can be judged.
+    final unfinished =
+        _cutShort &&
+        steps[last] > moveEps &&
+        track[last]!.timeMs > track[last - 1]!.timeMs;
+
     // Jump: moved or resized > 1 dp in one frame with no animated path.
-    double maxJumpDp = 0;
-    int jumpAtMs = 0;
-    var jumpEdges = EdgeDeltas.zero;
-    String jumpDetail = '';
-    final shortPhases = <({double dp, int ms, EdgeDeltas edges, int frames})>[];
+    _Move? jump;
+    // The same, with nothing moving for two frames on either side of it.
+    _Move? cliff;
+
+    // How far it moved in frame [i], if that is right beside frame [at]. Frames
+    // are further apart than that only where nothing was animating, and it has
+    // no sample in a frame it was not on screen for.
+    double stepBeside(int at, int i) {
+      final beside = i < 1 || i > last ? null : track[i];
+      if (beside == null) return 0;
+      final apart = (beside.timeMs - track[at]!.timeMs).abs();
+      return apart > frameStep.inMilliseconds * 2 ? 0 : steps[i];
+    }
+
     for (var i = 1; i < track.length; i++) {
       final step = steps[i];
-      if (step <= thresholdDp) continue;
-      final prevStep = i > 1 ? steps[i - 1] : 0.0;
-      final nextStep = i + 1 < track.length ? steps[i + 1] : 0.0;
+      if (step <= thresholdDp || (unfinished && i == last)) continue;
+      final prevStep = stepBeside(i, i - 1);
+      final nextStep = stepBeside(i, i + 1);
       final neighborMax = math.max(prevStep, nextStep);
       if (step > 3.0 * neighborMax) {
-        if (step > maxJumpDp) {
-          maxJumpDp = step;
-          jumpAtMs = track[i]!.timeMs;
-          jumpEdges = EdgeDeltas.between(track[i - 1]!.rect!, track[i]!.rect!);
-          jumpDetail =
+        final move = (
+          dp: step,
+          ms: track[i]!.timeMs,
+          edges: EdgeDeltas.between(track[i - 1]!.rect!, track[i]!.rect!),
+          frames: 1,
+          detail:
               'step=${step.toStringAsFixed(1)}dp, '
               'neighbors=(${prevStep.toStringAsFixed(1)}, '
-              '${nextStep.toStringAsFixed(1)})';
+              '${nextStep.toStringAsFixed(1)})',
+        );
+        if (step > (jump?.dp ?? 0)) jump = move;
+        if (step > (cliff?.dp ?? 0) &&
+            [
+              i - 2,
+              i - 1,
+              i + 1,
+              i + 2,
+            ].every((j) => stepBeside(i, j) <= moveEps)) {
+          cliff = move;
         }
       }
     }
@@ -981,6 +1020,7 @@ class LayoutRecorder {
     final startFrame = track[visibleIndices.first]!;
     final endFrame = track[visibleIndices.last]!;
     final netDelta = rectDelta(startFrame.rect!, endFrame.rect!);
+    LayoutFinding? wobble;
     if (netDelta <= thresholdDp) {
       var maxExcursion = 0.0;
       var wobbleEdges = EdgeDeltas.zero;
@@ -1001,30 +1041,27 @@ class LayoutRecorder {
         }
       }
       if (maxExcursion > thresholdDp && firstStrayMs != null) {
-        out.add(
-          LayoutFinding(
-            action: actionName,
-            element: elementName,
-            kind: LayoutFindingKind.wobble,
-            distanceDp: maxExcursion,
-            durationMs: math.max(
-              frameStep.inMilliseconds,
-              (lastStrayMs! - firstStrayMs) + frameStep.inMilliseconds,
-            ),
-            atMs: firstStrayMs,
-            edges: wobbleEdges,
-            detail:
-                'strayed ${maxExcursion.toStringAsFixed(1)}dp, '
-                'net=${netDelta.toStringAsFixed(1)}dp',
+        wobble = LayoutFinding(
+          action: actionName,
+          element: elementName,
+          kind: LayoutFindingKind.wobble,
+          distanceDp: maxExcursion,
+          durationMs: math.max(
+            frameStep.inMilliseconds,
+            (lastStrayMs! - firstStrayMs) + frameStep.inMilliseconds,
           ),
+          atMs: firstStrayMs,
+          edges: wobbleEdges,
+          detail:
+              'strayed ${maxExcursion.toStringAsFixed(1)}dp, '
+              'net=${netDelta.toStringAsFixed(1)}dp',
         );
       }
     }
 
-    // Second move: came to rest (>= 3 consecutive still frames = 48 ms)
+    // Second move: came to rest (2 still frames in a row)
     // after a move phase (> 1 dp), then moved again (> 1 dp).
     // Also tracks multi-frame glides for reduced-motion verification.
-    const moveEps = 0.25;
     const restFramesRequired = 2;
     var phaseCount = 0;
     var inMove = false;
@@ -1074,7 +1111,7 @@ class LayoutRecorder {
       return frames;
     }
 
-    void finishMovePhase() {
+    void finishMovePhase({bool judge = true}) {
       if (phasePeakDelta > thresholdDp) {
         phaseCount++;
         final pathFrames =
@@ -1084,13 +1121,19 @@ class LayoutRecorder {
               phaseStartIndex + phaseMovingFrames + 1,
               phaseLongestStep,
             );
-        if (phasePeakDelta > shortPhaseDp && pathFrames < shortPhaseFrames) {
-          shortPhases.add((
+        if (judge &&
+            phasePeakDelta > shortPhaseDp &&
+            pathFrames < shortPhaseFrames &&
+            phasePeakDelta > (jump?.dp ?? 0)) {
+          jump = (
             dp: phasePeakDelta,
             ms: phaseFirstMoveMs,
             edges: phasePeakEdges,
             frames: phaseMovingFrames,
-          ));
+            detail:
+                'moved ${phasePeakDelta.toStringAsFixed(1)}dp in '
+                '$phaseMovingFrames frame(s)',
+          );
         }
         if (pathFrames >= shortPhaseFrames) {
           _allGlides.add(
@@ -1162,28 +1205,26 @@ class LayoutRecorder {
         }
       }
     }
-    if (inMove) finishMovePhase();
+    if (inMove) finishMovePhase(judge: !unfinished);
 
-    for (final phase in shortPhases) {
-      if (phase.dp > maxJumpDp) {
-        maxJumpDp = phase.dp;
-        jumpAtMs = phase.ms;
-        jumpEdges = phase.edges;
-        jumpDetail =
-            'moved ${phase.dp.toStringAsFixed(1)}dp in ${phase.frames} frame(s)';
-      }
+    // Told once: halfway, a shake can look like a jump, and something that jumped
+    // away and back later has jumped.
+    if (_everything && wobble != null) {
+      jump = cliff;
+      if (jump != null) wobble = null;
     }
-    if (maxJumpDp > 0) {
+    if (wobble != null) out.add(wobble);
+    if (jump case final jump?) {
       out.add(
         LayoutFinding(
           action: actionName,
           element: elementName,
           kind: LayoutFindingKind.jump,
-          distanceDp: maxJumpDp,
-          durationMs: frameStep.inMilliseconds,
-          atMs: jumpAtMs,
-          edges: jumpEdges,
-          detail: jumpDetail,
+          distanceDp: jump.dp,
+          durationMs: frameStep.inMilliseconds * jump.frames,
+          atMs: jump.ms,
+          edges: jump.edges,
+          detail: jump.detail,
         ),
       );
     }
@@ -1286,6 +1327,15 @@ class _IdentitySpan {
   final ElementFrameSample lastVisible;
   final List<ElementFrameSample?> track;
 }
+
+/// A move that was too quick to follow.
+typedef _Move = ({
+  double dp,
+  int ms,
+  EdgeDeltas edges,
+  int frames,
+  String detail,
+});
 
 /// Follows one element, and whatever takes its place under the same name.
 class _SameThing extends Finder {

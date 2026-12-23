@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hold_still/hold_still.dart';
@@ -331,9 +334,9 @@ void main() {
             ),
             Row(
               children: [
-                SizedBox(width: on ? 20 : 0),
-                const Text('Label'),
                 SizedBox(width: on ? 30 : 0),
+                const Text('Label'),
+                SizedBox(width: on ? 20 : 0),
                 const Icon(IconData(0xe156)),
               ],
             ),
@@ -343,6 +346,222 @@ void main() {
     );
     expect(findings.single.element, 'text "Label"');
     expect(findings.single.alsoMoved, 1);
+  });
+
+  testWidgets('a small move of some words does not hide a big one', (
+    tester,
+  ) async {
+    var on = false;
+    final findings = await tapGo(
+      tester,
+      StatefulBuilder(
+        builder: (context, setState) => Row(
+          children: [
+            TestButton(
+              onPressed: () => setState(() => on = true),
+              child: const Text('Go'),
+            ),
+            SizedBox(width: on ? 2 : 0),
+            const Text('Label'),
+            SizedBox(width: on ? 100 : 0),
+            const Icon(IconData(0xe156)),
+          ],
+        ),
+      ),
+    );
+    expect(findings.single.element, 'icon');
+    expect(findings.single.edges.far, 102);
+  });
+
+  testWidgets('jumping away and back later is a jump', (tester) async {
+    var room = 0.0;
+    final findings = await tapGo(
+      tester,
+      StatefulBuilder(
+        builder: (context, setState) => Column(
+          children: [
+            TestButton(
+              onPressed: () {
+                setState(() => room = 60);
+                Timer(
+                  const Duration(milliseconds: 100),
+                  () => setState(() => room = 0),
+                );
+              },
+              child: const Text('Go'),
+            ),
+            SizedBox(height: room),
+            const Text('Below'),
+          ],
+        ),
+      ),
+    );
+    expect(findings.first.kind, LayoutFindingKind.jump);
+    expect(
+      findings.map((f) => f.kind),
+      isNot(contains(LayoutFindingKind.wobble)),
+    );
+  });
+
+  testWidgets('a jump counts even if the thing is gone a moment later', (
+    tester,
+  ) async {
+    var room = 0.0;
+    var there = true;
+    final findings = await tapGo(
+      tester,
+      StatefulBuilder(
+        builder: (context, setState) => Column(
+          children: [
+            TestButton(
+              onPressed: () {
+                setState(() => room = 60);
+                Timer(
+                  const Duration(milliseconds: 16),
+                  () => setState(() => there = false),
+                );
+              },
+              child: const Text('Go'),
+            ),
+            SizedBox(height: room),
+            if (there) const Text('Below'),
+          ],
+        ),
+      ),
+    );
+    expect(findings.single.kind, LayoutFindingKind.jump);
+    expect(findings.single.element, 'text "Below"');
+  });
+
+  testWidgets('something cut off by what is around it is not judged', (
+    tester,
+  ) async {
+    final findings = await tapGo(
+      tester,
+      const Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(
+          height: 40,
+          child: PhysicalModel(
+            color: Color(0xFFFFFFFF),
+            clipBehavior: Clip.hardEdge,
+            child: OverflowBox(
+              alignment: Alignment.topLeft,
+              minHeight: 0,
+              maxHeight: 400,
+              child: _Switch(
+                before: SizedBox(height: 100),
+                after: SizedBox(height: 160),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(findings, isEmpty);
+  });
+
+  testWidgets('says how many frames it took, and both ways it went', (
+    tester,
+  ) async {
+    const jump = LayoutFinding(
+      action: '',
+      element: 'text "Below"',
+      kind: LayoutFindingKind.jump,
+      distanceDp: 76,
+      durationMs: 32,
+      atMs: 0,
+      edges: EdgeDeltas(left: 76, right: 76, top: 40, bottom: 40),
+    );
+    expect(
+      '$jump',
+      'text "Below" jumped 76 px right and 40 px down in two frames',
+    );
+  });
+
+  testWidgets('a button made without GestureDetector counts too', (
+    tester,
+  ) async {
+    final findings = await tapGo(
+      tester,
+      _Switch(
+        before: const SizedBox(),
+        after: const SizedBox(height: 50),
+        last: RawGestureDetector(
+          gestures: {
+            TapGestureRecognizer:
+                GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+                  TapGestureRecognizer.new,
+                  (tap) => tap.onTap = () {},
+                ),
+          },
+          child: const SizedBox.square(dimension: 20),
+        ),
+      ),
+      ignore: [find.text('Below'), find.text('Further below')],
+    );
+    expect(findings.single.element, 'button');
+  });
+
+  testWidgets('what is offstage is not judged', (tester) async {
+    var on = false;
+    final findings = await tapGo(
+      tester,
+      StatefulBuilder(
+        builder: (context, setState) => Column(
+          children: [
+            TestButton(
+              onPressed: () => setState(() => on = true),
+              child: const Text('Go'),
+            ),
+            Offstage(
+              child: Column(
+                children: [
+                  SizedBox(height: on ? 50 : 0),
+                  const Text('Hidden'),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    expect(findings, isEmpty);
+  });
+
+  testWidgets('one that fades out before a copy fades in is no swap', (
+    tester,
+  ) async {
+    final findings = await tapGo(tester, const _FadeAcross());
+    expect(
+      findings.map((f) => f.kind),
+      isNot(contains(LayoutFindingKind.handOff)),
+    );
+  });
+
+  testWidgets('a text field goes by its own name', (tester) async {
+    final field = TextEditingController(text: 'Ada');
+    final focus = FocusNode();
+    addTearDown(field.dispose);
+    addTearDown(focus.dispose);
+    final builder = TextSelectionGestureDetectorBuilder(
+      delegate: _Field(GlobalKey<EditableTextState>()),
+    );
+    final findings = await tapGo(
+      tester,
+      MediaQuery(
+        data: const MediaQueryData(),
+        child: _Switch(
+          before: const SizedBox(),
+          after: const SizedBox(height: 50),
+          last: builder.buildGestureDetector(
+            child: const SizedBox(height: 20, child: Text('Name')),
+          ),
+        ),
+      ),
+      ignore: [find.text('Below'), find.text('Further below')],
+    );
+    expect(findings.single.element, 'text field "Name"');
   });
 
   testWidgets('rows of a list that was dragged may move', (tester) async {
@@ -412,6 +631,62 @@ class _CounterState extends State<_Counter> {
         child: const Text('Go'),
       ),
       Text('$_count'),
+    ],
+  );
+}
+
+class _Field implements TextSelectionGestureDetectorBuilderDelegate {
+  _Field(this.editableTextKey);
+
+  @override
+  final GlobalKey<EditableTextState> editableTextKey;
+
+  @override
+  bool get forcePressEnabled => false;
+
+  @override
+  bool get selectionEnabled => true;
+}
+
+/// Fades some text out, and then in again further down.
+class _FadeAcross extends StatefulWidget {
+  const _FadeAcross();
+
+  @override
+  State<_FadeAcross> createState() => _FadeAcrossState();
+}
+
+class _FadeAcrossState extends State<_FadeAcross>
+    with SingleTickerProviderStateMixin {
+  late final _fade = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 320),
+  );
+
+  @override
+  void dispose() {
+    _fade.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      TestButton(onPressed: _fade.forward, child: const Text('Go')),
+      AnimatedBuilder(
+        animation: _fade,
+        builder: (context, _) {
+          final t = _fade.value;
+          return Padding(
+            key: ValueKey(t < 0.5),
+            padding: EdgeInsets.only(top: t < 0.5 ? 0 : 80),
+            child: Opacity(
+              opacity: t < 0.5 ? 1 - 1.8 * t : (2 * t - 0.9).clamp(0, 1),
+              child: const Text('Same'),
+            ),
+          );
+        },
+      ),
     ],
   );
 }

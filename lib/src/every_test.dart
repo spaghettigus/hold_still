@@ -22,11 +22,12 @@ import 'layout_recorder.dart';
 /// in [knownJumps]. From then on only a new one fails, or an old one that got
 /// bigger. After you fix some, delete the file and list them again.
 ///
-/// Only things that end up at least [atLeast] pixels away, and get there in one
-/// frame, count here. Shakes and the rest need `expectHoldsStill`.
+/// Only jumps of at least [atLeast] pixels count here. Shakes and the rest need
+/// `expectHoldsStill`, and a tap inside one of those is left to it.
 ///
-/// It draws the frames a long `pump` skips over. A test that depends on them
-/// being skipped goes in [skip], by its description.
+/// While something is animating, it draws the frames a long `pump` skips over.
+/// A test that depends on them being skipped goes in [skip], by its own
+/// description, without its group's.
 Future<void> holdStillInEveryTest(
   FutureOr<void> Function() testMain, {
   double atLeast = 4,
@@ -63,14 +64,23 @@ class _HoldStillBinding extends AutomatedTestWidgetsFlutterBinding {
   static const _step = Duration(milliseconds: 16);
   static const _longest = Duration(seconds: 2);
 
-  final HttpOverrides? _webBefore = HttpOverrides.current;
+  final _web = _WebLeftOn(HttpOverrides.current);
   HttpOverrides? _noWeb;
 
   LayoutRecorder? _recorder;
+
+  /// Whether the tap has not been drawn yet.
+  var _isNew = false;
+
+  /// Whether something was animating before the tap.
+  var _wasBusy = false;
+
   var _elapsed = Duration.zero;
-  var _unseen = false;
+  var _sinceLook = Duration.zero;
   var _watching = false;
   var _jumps = <LayoutFinding>[];
+
+  bool get _isAnimating => transientCallbackCount > 0;
 
   @override
   void initInstances() {
@@ -78,14 +88,22 @@ class _HoldStillBinding extends AutomatedTestWidgetsFlutterBinding {
     // Flutter turns the web off for widget tests. This runs for every test
     // file, so it waits for the first widget test.
     _noWeb = HttpOverrides.current;
-    HttpOverrides.global = _webBefore;
+    HttpOverrides.global = _web;
   }
 
-  /// Looks at the frame just drawn, 16 ms after the last look. A frame drawn in
-  /// between is left out, or an even slide would seem to go in fits and starts.
-  void _look() {
-    _unseen = _elapsed.inMicroseconds % _step.inMicroseconds != 0;
-    if (!_unseen) _recorder?.frame(_elapsed.inMilliseconds);
+  /// Looks at the frame just drawn, if it is 16 ms after the last look. One drawn
+  /// in between is left out, or an even slide would seem to go in fits and
+  /// starts.
+  void _drew(Duration time, {required bool between}) {
+    if (_recorder == null) return;
+    // What the tap itself did counts from its first frame, whenever that is.
+    if (!_isNew || _wasBusy) _elapsed += time;
+    _isNew = false;
+    if (_elapsed > _longest) return _finish();
+    _sinceLook += time;
+    if (between && _sinceLook > Duration.zero && _sinceLook < _step) return;
+    _sinceLook = Duration.zero;
+    _recorder?.frame(_elapsed.inMilliseconds);
   }
 
   /// Judges the tap being watched, if there is one.
@@ -93,17 +111,15 @@ class _HoldStillBinding extends AutomatedTestWidgetsFlutterBinding {
     final recorder = _recorder;
     _recorder = null;
     if (recorder == null) return;
-    if (_unseen) recorder.frame(_elapsed.inMilliseconds);
     _jumps.addAll(
       recorder
-          .end('')
-          .where(
-            (f) =>
-                f.kind == LayoutFindingKind.jump &&
-                f.edges.shift.distance >= atLeast,
-          ),
+          .end('', atLeast: atLeast, cutShort: _isAnimating)
+          .where((f) => f.kind == LayoutFindingKind.jump),
     );
   }
+
+  bool _skips(String test) =>
+      skip.any((name) => test == name || test.startsWith('$name (variant: '));
 
   @override
   Future<void> runTest(
@@ -114,8 +130,8 @@ class _HoldStillBinding extends AutomatedTestWidgetsFlutterBinding {
     () async {
       _jumps = [];
       _recorder = null;
-      _watching = !skip.contains(description);
-      if (identical(HttpOverrides.current, _webBefore)) {
+      _watching = !_skips(description);
+      if (identical(HttpOverrides.current, _web)) {
         HttpOverrides.global = _noWeb;
       }
       try {
@@ -138,8 +154,9 @@ class _HoldStillBinding extends AutomatedTestWidgetsFlutterBinding {
   void dispatchEvent(PointerEvent event, HitTestResult? hitTestResult) {
     if (_watching && event is PointerDownEvent) {
       _finish();
-      _elapsed = Duration.zero;
-      _unseen = false;
+      _elapsed = _sinceLook = Duration.zero;
+      _isNew = true;
+      _wasBusy = _isAnimating;
       _recorder = LayoutRecorder.everything()..begin();
     } else if (event is PointerMoveEvent) {
       _recorder = null; // A drag is meant to move things.
@@ -158,27 +175,41 @@ class _HoldStillBinding extends AutomatedTestWidgetsFlutterBinding {
     Duration? duration,
     EnginePhase newPhase = EnginePhase.sendSemanticsUpdate,
   ]) async {
+    // That tap is being checked closely, with its own list of what may move.
+    if (LayoutRecorder.isWatchingClosely) _recorder = null;
     var left = duration ?? Duration.zero;
-    if (_recorder == null || left == Duration.zero) {
-      await super.pump(duration, newPhase);
-      return _look();
-    }
-    while (left > Duration.zero && _recorder != null && _elapsed < _longest) {
-      final toNextLook = _step - _elapsed % _step;
+    // The frames in between are drawn only while something is animating. A new
+    // animation starts in the frame it always did, so it ends up where it
+    // always did.
+    while (_recorder != null &&
+        left > Duration.zero &&
+        (_isNew ? _wasBusy : _isAnimating)) {
+      final toNextLook = _step - _sinceLook;
       final step = left < toNextLook ? left : toNextLook;
       await super.pump(step, newPhase);
       left -= step;
-      _elapsed += step;
-      _look();
+      _drew(step, between: true);
+      if (left == Duration.zero) return;
     }
-    if (left > Duration.zero) {
-      _finish();
-      await super.pump(left, newPhase);
-    }
+    final between = _isAnimating && left == Duration.zero;
+    await super.pump(duration == null ? null : left, newPhase);
+    _drew(left, between: between);
   }
 }
 
-extension on Duration {
-  Duration operator %(Duration other) =>
-      Duration(microseconds: inMicroseconds % other.inMicroseconds);
+/// The web as it was. Its own class, so that a test that turns the web on for
+/// itself can be told from one that did nothing.
+class _WebLeftOn extends HttpOverrides {
+  _WebLeftOn(this.before);
+
+  final HttpOverrides? before;
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) =>
+      before?.createHttpClient(context) ?? super.createHttpClient(context);
+
+  @override
+  String findProxyFromEnvironment(Uri url, Map<String, String>? environment) =>
+      before?.findProxyFromEnvironment(url, environment) ??
+      super.findProxyFromEnvironment(url, environment);
 }

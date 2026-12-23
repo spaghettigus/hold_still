@@ -200,7 +200,7 @@ void main() {
     expect(
       recorder.findings.single.toString(),
       'button "Sign in" jumped 40 px down in one frame. '
-      '2 more moved with it',
+      '1 more moved with it',
     );
   });
 }

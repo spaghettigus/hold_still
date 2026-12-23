@@ -6,12 +6,12 @@ A Flutter test that fails when something on screen jumps.
 
 ![One quiz card built three ways. With no room for the answer, the Next button jumps 60 pixels and the test fails. With the room held, it stays still. With a glide, it moves smoothly. Both of those pass.](doc/demo.gif)
 
-It watches every text and button after a tap, frame by frame. Smooth motion passes. A jump fails, and the test says
-what moved and draws its path. This is a plain login form when both fields are empty:
+It watches every text, text field and button after a tap, frame by frame. Smooth motion passes. A jump fails, and the
+test says what moved and draws its path. This is a plain login form when both fields are empty:
 
 ```
 Something moved that should have held still:
-  button "Sign in" jumped 40 px down in one frame. 2 more moved with it
+  button "Sign in" jumped 40 px down in one frame. 1 more moved with it
   █▁▁▁▁▁▁▁▁▁▁▁
 ```
 
@@ -43,17 +43,18 @@ them first:
 HOLD_STILL=update flutter test
 ```
 
-They go in `test/known_jumps.txt`. From then on a test fails only when something new jumps, or an old jump gets bigger.
-After you fix some, delete the file and list them again.
+They go in `test/known_jumps.txt`. From then on a test fails only when something new jumps, or an old jump gets bigger
+by more than a pixel. After you fix some, or rename a test, delete the file and list them again.
 
-It draws the frames your tests skip over, and now and then a test minds. Skip that one by its description:
+While something is animating, it draws the frames your tests skip over, and now and then a test minds. Skip that one
+by its own description, without its group's:
 
 ```dart
 holdStillInEveryTest(testMain, skip: {'the test that minds'});
 ```
 
-I tried it on 2,980 widget tests in [RPGLMS](https://rpglms.com), my learning platform. It found 208 jumps in
-168 of them, and I had to skip one test.
+I tried it on 2,980 widget tests in [RPGLMS](https://rpglms.com), my learning platform. It found 221 jumps in
+177 of them, and I didn't have to skip any.
 
 A test file that installs a test binding of its own can't run with this. If you have some, put the config in the folder
 that holds your widget tests instead of in `test/`.
@@ -77,21 +78,25 @@ await expectHoldsStill(tester, tapCheck, ignore: [find.byType(ProgressBar)]);
 ## What counts as a jump
 
 Either the whole move takes fewer than four frames, or one frame moves something more than three times as far as the
-frames on either side of it. Growing in place doesn't count.
+frames on either side of it. Growing or shrinking doesn't count.
 
-When it checks your existing tests, it also has to end up at least 4 pixels away. `atLeast` changes that.
+When it checks your existing tests, it only looks for jumps, and only of 4 pixels or more. `atLeast` changes that.
 
 ## What it misses
 
 - It follows what was on screen when you tapped. Something that shows up later and then jumps gets past it.
-- It only sees what your test makes happen. If a photo loads late in the real app, load it late in the test.
-- It doesn't judge drags, or anything in a list that scrolled.
+- It only sees what your test draws. If a photo loads late in the real app, load it late in the test.
+- It stops looking when the screen is still, or two seconds after the tap.
+- It doesn't watch pictures, unless you can tap them.
+- It doesn't judge anything in a list that scrolled. In the tests you already have, it leaves drags alone too.
+- A bounce or a spring can look like a jump. Leave it out with `ignore`.
 - Everything that jumps in the same frame counts as one jump, so a new one can hide behind one you've listed.
+- I haven't tried it on Windows.
 
 ## How I know it works
 
-I took its rules out one at a time and ran the tests on each broken copy. All 21 were caught. CI does it again on every
-push, and you can too:
+I took its rules out one at a time and ran the tests on each broken copy. Every one was caught. CI does it again on
+every push, and you can too:
 
 ```
 dart run tool/break_it.dart

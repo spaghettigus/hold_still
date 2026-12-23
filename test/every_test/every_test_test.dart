@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
@@ -9,10 +10,21 @@ import 'flutter_test_config.dart';
 
 /// Opens [room] above some text, at once or over 200 ms.
 class _Opens extends StatefulWidget {
-  const _Opens({this.room = 50, this.glide = false});
+  const _Opens({
+    this.room = 50,
+    this.glide = false,
+    this.after = Duration.zero,
+    this.busy = false,
+  });
 
   final double room;
   final bool glide;
+
+  /// How long after the tap it opens.
+  final Duration after;
+
+  /// Whether something that never ends is animating beside it.
+  final bool busy;
 
   @override
   State<_Opens> createState() => _OpensState();
@@ -26,9 +38,12 @@ class _OpensState extends State<_Opens> {
     home: Column(
       children: [
         TestButton(
-          onPressed: () => setState(() => _open = true),
+          onPressed: () => widget.after == Duration.zero
+              ? setState(() => _open = true)
+              : Timer(widget.after, () => setState(() => _open = true)),
           child: const Text('Go'),
         ),
+        if (widget.busy) const _Busy(),
         AnimatedContainer(
           duration: Duration(milliseconds: widget.glide ? 200 : 0),
           height: _open ? widget.room : 0,
@@ -36,6 +51,32 @@ class _OpensState extends State<_Opens> {
         const Text('Below'),
       ],
     ),
+  );
+}
+
+class _Busy extends StatefulWidget {
+  const _Busy();
+
+  @override
+  State<_Busy> createState() => _BusyState();
+}
+
+class _BusyState extends State<_Busy> with SingleTickerProviderStateMixin {
+  late final _turns = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 1),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _turns.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RotationTransition(
+    turns: _turns,
+    child: const SizedBox.square(dimension: 9),
   );
 }
 
@@ -118,6 +159,123 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('a test that ends halfway through a glide', (tester) async {
+    await tester.pumpWidget(const _Opens(room: 200, glide: true));
+    await tester.tap(find.text('Go'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 33));
+  });
+
+  testWidgets('a jump in the last frame of a test', (tester) async {
+    await tester.pumpWidget(const _Opens());
+    await tester.tap(find.text('Go'));
+    await tester.pump();
+  });
+
+  testWidgets('a jump away and back', (tester) async {
+    var room = 0.0;
+    await tester.pumpWidget(
+      TestApp(
+        home: StatefulBuilder(
+          builder: (context, setState) => Column(
+            children: [
+              TestButton(
+                onPressed: () {
+                  setState(() => room = 60);
+                  Timer(
+                    const Duration(milliseconds: 100),
+                    () => setState(() => room = 0),
+                  );
+                },
+                child: const Text('Go'),
+              ),
+              SizedBox(height: room),
+              const Text('Below'),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Go'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+  });
+
+  testWidgets('a jump, then a frame out of step', (tester) async {
+    await tester.pumpWidget(const _Opens(after: Duration(milliseconds: 5)));
+    await tester.tap(find.text('Go'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 5));
+  });
+
+  testWidgets('a tap that is checked closely', (tester) async {
+    await tester.pumpWidget(const _Opens());
+    await expectHoldsStill(
+      tester,
+      () => tester.tap(find.text('Go')),
+      ignore: [find.text('Below')],
+    );
+  });
+
+  testWidgets('a drag', (tester) async {
+    var top = 0.0;
+    await tester.pumpWidget(
+      TestApp(
+        home: StatefulBuilder(
+          builder: (context, setState) => Align(
+            alignment: Alignment.topLeft,
+            child: Padding(
+              padding: EdgeInsets.only(top: top),
+              child: GestureDetector(
+                onTap: () {},
+                onVerticalDragUpdate: (d) =>
+                    setState(() => top += d.delta.dy.abs()),
+                child: const Text('Handle'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.drag(find.text('Handle'), const Offset(0, 90));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('Handle')).dy, greaterThan(20));
+  });
+
+  testWidgets('a jump long after the tap', (tester) async {
+    await tester.pumpWidget(
+      const _Opens(after: Duration(seconds: 3), busy: true),
+    );
+    await tester.tap(find.text('Go'));
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  });
+
+  testWidgets('a jump long after the tap, on a still page', (tester) async {
+    await tester.pumpWidget(const _Opens(after: Duration(seconds: 3)));
+    await tester.tap(find.text('Go'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets('an animation is where it would be anyway', (tester) async {
+    await tester.pumpWidget(const _Opens(room: 200, glide: true));
+    await tester.tap(find.text('Go'));
+    final start = tester.getTopLeft(find.text('Below')).dy;
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.getTopLeft(find.text('Below')).dy, start);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.getTopLeft(find.text('Below')).dy, start + 100);
+  });
+
+  final looks = ValueVariant({'light', 'dark'});
+  testWidgets('skipped in every look', variant: looks, (tester) async {
+    await tester.pumpWidget(const _Opens());
+    await tester.tap(find.text('Go'));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('a menu that opens and scrolls', (tester) async {
     final scroll = ScrollController();
     var open = false;
@@ -168,8 +326,24 @@ void main() {
       'a glide in uneven frames',
       'a shake',
       'a menu that opens and scrolls',
+      'a test that ends halfway through a glide',
+      'a tap that is checked closely',
+      'a drag',
+      'a jump long after the tap',
+      'a jump long after the tap, on a still page',
+      'an animation is where it would be anyway',
+      'skipped in every look (variant: light)',
+      'skipped in every look (variant: dark)',
     ]) {
       test('nothing in "$quiet"', () => expect(found[quiet], isEmpty));
+    }
+
+    for (final loud in [
+      'a jump in the last frame of a test',
+      'a jump, then a frame out of step',
+      'a jump away and back',
+    ]) {
+      test('one in "$loud"', () => expect(found[loud], hasLength(1)));
     }
 
     test('a listed jump that got bigger', () {
