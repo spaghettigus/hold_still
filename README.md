@@ -19,7 +19,7 @@ Something moved that should have held still:
 
 ## Check the tests you already have
 
-Install it from here:
+It needs Flutter 3.50 or newer. Install it from here:
 
 ```
 flutter pub add "dev:hold_still@{git: https://github.com/spaghettigus/hold_still}"
